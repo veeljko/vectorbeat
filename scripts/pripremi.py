@@ -26,6 +26,11 @@ def _pripremi_graf_seed(*, retry_unresolved: bool = False):
     print(f"Graf: {len(graf):,} cvorova, {len(artist_nodes):,} izvodjaca", flush=True)
 
 
+def _pripremi_kdrvo():
+    radio = pipeline.napravi_kdrvo()
+    print(f"Radio: {len(radio['songs']):,} pesama u k-d stablu, merenja sacuvana", flush=True)
+
+
 def main():
     import argparse
 
@@ -39,6 +44,8 @@ def main():
                        help="Koristi gotov katalog i graf; pripremi PageRank uticaj izvodjaca.")
     modes.add_argument("--samo-slicni-izvodjaci", action="store_true",
                        help="Iz gotovog grafa i artist_nodes pripremi indeks slicnih izvodjaca.")
+    modes.add_argument("--samo-kdrvo", action="store_true",
+                       help="Pripremi Radio k-d stablo i merenja iz CSV kataloga.")
     args = parser.parse_args()
     if args.samo_evaluacija:
         pipeline.napravi_evaluaciju()
@@ -55,6 +62,9 @@ def main():
     if args.samo_slicni_izvodjaci:
         slicni = pipeline.napravi_slicne_izvodjace()
         print(f"Slicni izvodjaci: {len(slicni['node_artists']):,} cvorova izvodjaca", flush=True)
+        return
+    if args.samo_kdrvo:
+        _pripremi_kdrvo()
         return
 
     # Katalog
@@ -96,7 +106,7 @@ def main():
     print(f"Slicni izvodjaci: {len(slicni['node_artists']):,} cvorova izvodjaca", flush=True)
 
     # k-d stablo
-    pipeline.napravi_kdrvo()
+    _pripremi_kdrvo()
 
     # Semanticki model
     pipeline.napravi_semantiku()

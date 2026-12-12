@@ -19,6 +19,7 @@ import re
 import pickle
 from collections.abc import Iterator
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 import pandas as pd
 from mrvectorbeat.search.name_search import NameSearch
@@ -38,6 +39,7 @@ GRAF_PATH: Path = ARTIFACTS / "graf.pkl"
 ARTIST_NODES_PATH: Path = ARTIFACTS / "artist_nodes.pkl"
 RANGOVI_PATH: Path = ARTIFACTS / "rangovi.pkl"
 SLICNI_IZVODJACI_PATH: Path = ARTIFACTS / "slicni_izvodjaci.pkl"
+KDRVO_PATH: Path = ARTIFACTS / "kdrvo.pkl"
 
 
 # Kolone koje zadrzavamo u katalogu. Sve ostalo iz CSV-a nam ne treba.
@@ -372,10 +374,14 @@ def ucitaj_seed() -> pd.DataFrame:
 
 def _snimi_pickle(value: object, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_suffix(".tmp.pkl")
-    with temporary.open("wb") as output:
-        pickle.dump(value, output, protocol=pickle.HIGHEST_PROTOCOL)
-    temporary.replace(path)
+    output = NamedTemporaryFile(dir=path.parent, prefix=f".{path.stem}-", delete=False)
+    temporary = Path(output.name)
+    try:
+        with output:
+            pickle.dump(value, output, protocol=pickle.HIGHEST_PROTOCOL)
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
 
 
 def napravi_graf(max_pages: int = 10, threshold: float = 2, *,
@@ -537,15 +543,33 @@ def ucitaj_slicne_izvodjace() -> dict:
     return artifact
 
 
-def napravi_kdrvo() -> None:
-    """Gradi k-d stablo nad audio-osobinama kataloga i snima ga u
-    artifacts/."""
-    pass
+def napravi_kdrvo() -> dict:
+    """Gradi Radio artefakt direktno iz audio-osobina svih redova u CSV-u."""
+    from mrvectorbeat.search.radio import AUDIO_FEATURES, SONG_COLUMNS, build_radio
+
+    catalog = pd.read_csv(CSV_PATH, usecols=[*SONG_COLUMNS, *AUDIO_FEATURES],
+                          dtype={"track_id": "string"})
+    for column in ("track_name", "track_artist"):
+        catalog[column] = catalog[column].fillna("Nepoznato")
+    catalog["porodica"] = [kljuc_porodice(title, artist) for title, artist in
+                          zip(catalog["track_name"], catalog["track_artist"])]
+    artifact = build_radio(catalog)
+    _snimi_pickle(artifact, KDRVO_PATH)
+    return artifact
 
 
-def ucitaj_kdrvo() -> None:
-    """Cita gotovo k-d stablo iz artifacts/."""
-    pass
+def ucitaj_kdrvo() -> dict:
+    """Cita pripremljeno k-d stablo, pesme i rezultate merenja za Radio."""
+    from mrvectorbeat.search.radio import RADIO_ARTIFACT_VERSION
+
+    command = "Pokreni: python -m scripts.pripremi --samo-kdrvo"
+    if not KDRVO_PATH.exists():
+        raise FileNotFoundError("Radio nije pripremljen. " + command)
+    with KDRVO_PATH.open("rb") as source:
+        artifact = pickle.load(source)
+    if not isinstance(artifact, dict) or artifact.get("version") != RADIO_ARTIFACT_VERSION:
+        raise ValueError("Format Radio artefakta nije podržan. " + command)
+    return artifact
 
 
 def napravi_semantiku() -> None:

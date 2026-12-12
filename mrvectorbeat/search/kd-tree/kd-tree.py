@@ -1,38 +1,58 @@
-from heapq import heappush, heapreplace
-from math import dist, inf
+from heapq import heapify, heappush, heapreplace, nsmallest
+from math import inf
 from operator import index as integer_index
 
 import numpy as np
+
+from mrvectorbeat.distance.distance import euclidean_distance
+
+
+def _positive_k(k):
+    k = integer_index(k)
+    if k <= 0:
+        raise ValueError("k must be a positive integer.")
+    return k
+
+
+def linear_nearest(points, query):
+    """Compare all points and return the index and distance of the closest one."""
+    best_index, best_distance = None, inf
+    for index, point in enumerate(points):
+        distance = euclidean_distance(point, query)
+        if best_index is None or distance < best_distance:
+            best_index, best_distance = index, distance
+    return best_index, best_distance
 
 
 class KDTree:
     """A k-d tree for Euclidean nearest-neighbor search on an N-by-d array."""
 
     def __init__(self, points):
-        self._points = np.array(points, dtype=float, copy=True)
-        if self._points.shape == (0,):
-            self._points = self._points.reshape(0, 0)
-        if self._points.ndim != 2 or (len(self._points) and self._points.shape[1] == 0):
+        matrix = np.asarray(points, dtype=float)
+        if matrix.shape == (0,):
+            matrix = matrix.reshape(0, 0)
+        if matrix.ndim != 2 or (len(matrix) and matrix.shape[1] == 0):
             raise ValueError("Points must be a two-dimensional array with at least one coordinate per point.")
-        if not np.isfinite(self._points).all():
+        if not np.isfinite(matrix).all():
             raise ValueError("Point coordinates must be finite.")
 
-        self.root = self._build(np.arange(len(self._points)), depth=0)
+        self._points = [tuple(point) for point in matrix.tolist()]
+        self.root = self._build(matrix, np.arange(len(matrix)), depth=0)
 
-    def _build(self, indices, depth):
+    def _build(self, matrix, indices, depth):
         if len(indices) == 0:
             return None
 
-        axis = depth % self._points.shape[1]
-        order = np.argsort(self._points[indices, axis], kind="stable")
+        axis = depth % matrix.shape[1]
+        order = np.argsort(matrix[indices, axis], kind="stable")
         sorted_indices = indices[order]
         middle = len(sorted_indices) // 2
 
         return {
             "index": int(sorted_indices[middle]),
             "axis": axis,
-            "left": self._build(sorted_indices[:middle], depth + 1),
-            "right": self._build(sorted_indices[middle + 1:], depth + 1),
+            "left": self._build(matrix, sorted_indices[:middle], depth + 1),
+            "right": self._build(matrix, sorted_indices[middle + 1:], depth + 1),
         }
 
     def depth(self):
@@ -63,23 +83,63 @@ class KDTree:
         Neighbors are ordered by distance and ties follow traversal order.
         k must be a positive integer.
         """
-        k = integer_index(k)
-        if k <= 0:
-            raise ValueError("k must be a positive integer.")
-
-        neighbors, _ = self._search(query, k)
+        neighbors, _ = self._search(query, _positive_k(k))
         return neighbors
 
-    def _search(self, query, k, verbose=False, names=None):
+    def nearest_song_families(self, query_index, k, families):
+        """Return the closest row per song family and the number of visited nodes."""
+        return self._search(
+            self._points[query_index], _positive_k(k),
+            families=families, excluded_family=families[query_index],
+        )
+
+    def linear_song_neighbors(self, query_index, k, families):
+        """Compare all rows and return up to k neighbors from distinct families."""
+        k = _positive_k(k)
+        query = self._points[query_index]
+        excluded_family = families[query_index]
+        best_by_family = {}
+        for index, point in enumerate(self._points):
+            distance = euclidean_distance(point, query)
+            family = families[index]
+            if family == excluded_family:
+                continue
+            best = best_by_family.get(family)
+            if best is None or distance < best[0]:
+                best_by_family[family] = (distance, index)
+
+        neighbors = [(index, distance) for distance, index in nsmallest(k, best_by_family.values())]
+        return neighbors, len(self._points)
+
+    def _search(self, query, k, verbose=False, names=None, *, families=None, excluded_family=None):
         if self.root is None:
             return [], 0
 
-        query = np.asarray(query, dtype=float)
-        if query.shape != (self._points.shape[1],) or not np.isfinite(query).all():
+        query_vector = np.asarray(query, dtype=float)
+        if query_vector.shape != (len(self._points[0]),) or not np.isfinite(query_vector).all():
             raise ValueError("The query must be a finite vector with the same dimension as the points.")
+        query = tuple(query_vector.tolist())
 
         candidates = []
+        selected = {}
         visited_count = 0
+
+        def offer(candidate):
+            family = candidate[3]
+            previous = selected.get(family)
+            if previous is not None:
+                if candidate <= previous:
+                    return
+                candidates[candidates.index(previous)] = candidate
+                heapify(candidates)
+            elif len(candidates) < k:
+                heappush(candidates, candidate)
+            elif candidate > candidates[0]:
+                removed = heapreplace(candidates, candidate)
+                del selected[removed[3]]
+            else:
+                return
+            selected[family] = candidate
 
         def visit(node):
             nonlocal visited_count
@@ -89,14 +149,14 @@ class KDTree:
             visited_count += 1
             index = node["index"]
             point = self._points[index]
-            distance = dist(point, query)
-
-            # Negate the distance and visit order so the farthest, latest candidate is on top.
-            candidate = (-distance, -visited_count, index)
-            if len(candidates) < k:
-                heappush(candidates, candidate)
-            elif distance < -candidates[0][0]:
-                heapreplace(candidates, candidate)
+            distance = euclidean_distance(point, query)
+            if families is None:
+                offer((-distance, -visited_count, index, index))
+            else:
+                family = families[index]
+                if family != excluded_family:
+                    # Break equal-distance ties by row index in both song searches.
+                    offer((-distance, -index, index, family))
 
             axis = node["axis"]
             split = float(point[axis])
@@ -104,7 +164,7 @@ class KDTree:
             split_distance = abs(difference)
             if verbose:
                 # Only the single-neighbor search requests a trace.
-                negative_distance, _, best_index = candidates[0]
+                negative_distance, _, best_index, _ = candidates[0]
                 label = index if names is None else names[index]
                 best_label = best_index if names is None else names[best_index]
                 print(
@@ -118,7 +178,9 @@ class KDTree:
             visit(near)
 
             # The distance to the split bounds the distance to the far subtree.
-            if len(candidates) < k or split_distance < -candidates[0][0]:
+            cutoff = -candidates[0][0] if len(candidates) == k else inf
+            if (len(candidates) < k or split_distance < cutoff
+                    or (families is not None and split_distance == cutoff)):
                 visit(far)
             elif verbose and far is not None:
                 print(f"Prune the far branch at axis {axis} split at {split:g}.")
@@ -126,6 +188,6 @@ class KDTree:
         visit(self.root)
         neighbors = [
             (index, -negative_distance)
-            for negative_distance, _, index in sorted(candidates, reverse=True)
+            for negative_distance, _, index, _ in sorted(candidates, reverse=True)
         ]
         return neighbors, visited_count

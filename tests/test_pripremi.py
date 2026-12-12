@@ -9,6 +9,15 @@ from scripts import pripremi
 
 
 class PreparationCommandTests(unittest.TestCase):
+    def test_radio_only_mode_builds_only_radio_artifact(self):
+        pipeline = Mock()
+        pipeline.napravi_kdrvo.return_value = {"songs": []}
+        with patch.object(pripremi, "pipeline", pipeline), \
+                patch("sys.argv", ["pripremi", "--samo-kdrvo"]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            pripremi.main()
+        self.assertEqual([call[0] for call in pipeline.mock_calls], ["napravi_kdrvo"])
+
     def test_similarity_only_mode_does_not_crawl_or_compute_pagerank(self):
         pipeline = Mock()
         pipeline.napravi_slicne_izvodjace.return_value = {"node_artists": {"node": ("Artist",)}}

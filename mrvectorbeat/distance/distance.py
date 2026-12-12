@@ -1,11 +1,28 @@
-from math import fsum, hypot
+from math import dist, fsum, hypot
+from numbers import Integral
 from operator import index
+
+import numpy as np
 
 
 def euclidean_distance(a, b):
-    """Return the straight-line distance between two integer vectors."""
-    differences = (index(left) - index(right) for left, right in zip(a, b, strict=True))
+    """Return the straight-line distance between two real vectors."""
+    if (isinstance(a, np.ndarray) and isinstance(b, np.ndarray)
+            and a.dtype.kind == b.dtype.kind == "f"):
+        return dist(a, b)
+
+    differences = []
+    for left, right in zip(a, b, strict=True):
+        if isinstance(left, Integral) and isinstance(right, Integral):
+            differences.append(index(left) - index(right))
+        else:
+            differences.append(float(left) - float(right))
     return hypot(*differences)
+
+
+def euclidean_distances(points, query):
+    """Return Euclidean distances for a NumPy vector or matrix of floats."""
+    return np.sqrt(np.square(points - query).sum(axis=-1))
 
 
 def manhattan_distance(a, b):

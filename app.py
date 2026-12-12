@@ -297,7 +297,7 @@ with st.sidebar:
     #   prikaz.statistika("Reci u indeksu", broj_reci())
 
 
-if strana not in ("Obrada teksta", "Evaluacija", "Izvodjaci"):
+if strana not in ("Obrada teksta", "Evaluacija", "Izvodjaci", "Radio"):
     porodice = ucitaj_porodice()
     try:
         df = ucitaj_katalog()
@@ -572,12 +572,14 @@ elif strana == "Izvodjaci":
 # --- Radio -------------------------------------------------------------
 
 elif strana == "Radio":
-    st.title("Radio — slicne pesme po zvuku")
-    st.caption("Pretraga po audio-osobinama (tempo, energija, glasnoca...), "
-               "ne po tekstu ni zanru. k-d stablo + k-NN nad 9 osobina.")
-
-    # Koristi: ucitaj_kdrvo(), ucitaj_labele_pesama(), ucitaj_katalog_po_id(),
-    #          porodice, prikaz.kartica_radio()
+    st.title("Radio — slične pesme po zvuku")
+    try:
+        radio = ucitaj_kdrvo()
+    except (FileNotFoundError, ValueError) as error:
+        st.info(str(error))
+    else:
+        from mrvectorbeat.radio_prikaz import prikazi_radio
+        prikazi_radio(radio)
 
 
 # --- Po smislu ---------------------------------------------------------
