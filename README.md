@@ -109,67 +109,6 @@ Kada su HTML stranice vec preuzete, graf se moze napraviti direktno iz kesa:
 python -c "from mrvectorbeat.pipeline import napravi_graf; napravi_graf(cache_only=True)"
 ```
 
-Ovaj rezim u prvom prolazu popisuje kanonske URL-ove svih sacuvanih Wikipedia
-clanaka, a u drugom zadrzava samo veze izmedju njih. Nepreuzeti URL-ovi se ne
-dodaju kao cvorovi; preusmeravanja se objedinjuju, a preuzete stranice bez veza
-ostaju u grafu. Isto pravilo vazi i za zavrsni graf posle crawl-a.
-Obradjuje se jedna HTML stranica odjednom, bez novog obilaska ili pretrage seedova.
-Deljeni URL-ovi koriste isti objekat stringa da bi graf zauzimao manje memorije.
-Posle gradnje pokreni `python -m scripts.pripremi --samo-rangovi`, pa
-`python -m scripts.pripremi --samo-slicni-izvodjaci`.
-
-Na istoj strani odeljak **Slicni izvodjaci** koristi postojeci `graf.pkl` i
-`artist_nodes.pkl`. Iz njih se izvodi indeks zajednickih ulaznih stranica;
-stranica koja pokazuje na `k` razlicitih izvodjaca doprinosi skoru sa `1/k`.
-Alternativna imena za isti cvor broje se jednom. Uz predloge se prikazuju
-zajednicke stranice sa linkovima i njihovim doprinosima.
-Indeks `artifacts/slicni_izvodjaci.pkl` priprema se komandom
-`python -m scripts.pripremi --samo-slicni-izvodjaci`, ili u punoj pripremi.
-Ovaj korak koristi vec sacuvan graf; aplikacija ocenjuje samo kandidate koji
-dele ulaznu stranicu sa izabranim izvodjacem, bez novih HTTP zahteva.
-
-Strana **Jezicki model** koristi QLM sa Dirichlet ublazavanjem (`mu=1500`).
-Ako nijedna od prvih pet pesama ne sadrzi bar 80% razlicitih obradjenih reci
-upita, automatski se pokrece prosirenje sinonimima iz lokalnog WordNet recnika.
-Ovo je pocetna heuristika pokrivenosti, a ne procena verovatnoce tacnog rezultata;
-prag je `MIN_QUERY_COVERAGE` u `search/ranking/wordnet_expansion.py`.
-WordNet se pretrazuje izvornim recima, pre stemovanja, uz najvise dva znacenja
-po vrsti reci. Koriste se samo jednoclani sinonimi koji postoje u indeksu.
-Postojeci Rocchio (`alpha=1`, `beta=0.75`, `gamma=0`) daje prednost sinonimima
-podrzanim pocetnim rezultatima. Dodaje se najvise pet termina ukupno, po dva
-za svaku rec upita, bez dupliranja stemova. Originalne reci zadrzavaju tezinu 1
-po pojavljivanju, a sinonimi dobijaju 0.25 u zbiru QLM log-verovatnoca.
-Posle jednog ponovnog rangiranja stvarno dodate reci ispisuju se iznad rezultata.
-Prikaz sadrzanih/nedostajucih reci i dalje se odnosi samo na otkucani upit.
-Ne priprema se novi indeks; WordNet se instalira gornjom komandom i zatim
-koristi bez HTTP zahteva tokom pretrage. Ako recnik nedostaje, prikazuju se
-pocetni rezultati sa uputstvom za instalaciju.
-
-Na stranama **Stihovi** i **Jezicki model** svaka pesma u rezultatima ima opcije
-**Dopada mi se** i **Ne dopada mi se**. Ponovni klik uklanja oznaku, a izbor
-druge opcije zamenjuje prethodnu. Oznake se cuvaju za svaki upit zasebno tokom
-sesije, ukljucujuci promenu strane rezultata i povratak na prethodni upit.
-
-Dugme **Napravi plejlistu** koristi postojeci Rocchio sa parametrima
-`alpha=1`, `beta=0.75`, `gamma=0.15`. Polazni upit i vektori oznacenih pesama
-su retki TF-IDF vektori. Od pozitivnog centra oduzima se negativni, negativne
-koordinate se odsecaju, a rezultat se L2 normalizuje. Dodaje se najvise 20 novih
-termina iz pozitivnih primera; oni se proporcionalno umanjuju tako da nijedan
-ne bude tezi od polovine najslabije preostale reci pocetnog upita. Iznad
-plejliste prikazuju se reci iz odabranih tekstova koje doprinose preporukama,
-uz reci ciji je uticaj umanjen negativnim oznakama. Menjanje i uklanjanje oznaka
-automatski ponovo racuna aktivnu plejlistu i objasnjenje iz pocetnog upita.
-Ako nema nijedne oznake, prvih pet prikazanih rezultata, po jedan iz svake
-porodice, koriste se kao pretpostavljeni pozitivni primeri. Samo negativne
-oznake ne podrazumevaju i pozitivne primere.
-
-Preporuke se ocenjuju preko invertovanog indeksa i sacuvanih vektora, bez
-matrice pesme x reci. Izostavljaju se sve pesme sa do tada prikazanih strana
-rezultata i njihove porodice; u samoj plejlisti svaka porodica ima jednu verziju.
-Uzima se prvih deset preostalih pesama. Ne izostavlja se cela interna QLM
-rang-lista, jer ona sadrzi ceo katalog. Kada ima manje od deset odgovarajucih
-pesama, prikazuju se sve dostupne uz obavestenje o broju.
-
 ## Pokretanje
 
 Sve komande se pokrecu iz korena projekta, u terminalu u kom je
