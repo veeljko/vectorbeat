@@ -1,6 +1,7 @@
 """Prepare audio vectors and compare the two Radio searches."""
 
 from importlib import import_module
+from pathlib import Path
 from statistics import fmean
 from time import perf_counter_ns
 
@@ -9,13 +10,18 @@ import numpy as np
 from mrvectorbeat.normalization.normalization import z_score
 
 
-AUDIO_FEATURES = (
-    "danceability", "energy", "loudness", "speechiness", "acousticness",
-    "instrumentalness", "liveness", "valence", "tempo",
-)
-SONG_COLUMNS = ("track_id", "track_name", "track_artist")
-BENCHMARK_K = (5, 10, 20, 30)
-RADIO_ARTIFACT_VERSION = 2
+_config = {}
+with Path(__file__).with_name("radio.evn").open(encoding="utf-8") as _config_file:
+    for _line in _config_file:
+        _line = _line.strip()
+        if _line and not _line.startswith("#"):
+            _key, _value = _line.split("=", 1)
+            _config[_key.strip()] = _value.strip()
+
+AUDIO_FEATURES = tuple(name.strip() for name in _config["AUDIO_FEATURES"].split(","))
+SONG_COLUMNS = tuple(name.strip() for name in _config["SONG_COLUMNS"].split(","))
+BENCHMARK_K = tuple(int(k) for k in _config["BENCHMARK_K"].split(","))
+RADIO_ARTIFACT_VERSION = int(_config["RADIO_ARTIFACT_VERSION"])
 KDTree = import_module(".kd-tree.kd-tree", __package__).KDTree
 
 

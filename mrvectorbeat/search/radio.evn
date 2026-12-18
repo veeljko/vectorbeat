@@ -1,0 +1,4 @@
+AUDIO_FEATURES=danceability,energy,loudness,speechiness,acousticness,instrumentalness,liveness,valence,tempo
+SONG_COLUMNS=track_id,track_name,track_artist
+BENCHMARK_K=5,10,20,30
+RADIO_ARTIFACT_VERSION=2
