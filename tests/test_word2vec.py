@@ -9,7 +9,7 @@ import streamlit as st
 from streamlit.testing.v1 import AppTest
 
 from mrvectorbeat import pipeline
-from mrvectorbeat.search import semantika
+from mrvectorbeat.word2vec import semantika
 from mrvectorbeat.word2vec.word2vec import Word2Vec, _uzorak_parova
 
 

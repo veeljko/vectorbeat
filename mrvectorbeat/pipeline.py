@@ -27,7 +27,7 @@ from mrvectorbeat.search.name_search import NameSearch
 from mrvectorbeat.search.indexes.position_index import PositionIndex
 
 if TYPE_CHECKING:
-    from mrvectorbeat.search.semantika import SemantickaPretraga
+    from mrvectorbeat.word2vec.semantika import SemantickaPretraga
 
 
 ROOT: Path = Path(__file__).resolve().parents[1]
@@ -598,7 +598,7 @@ def _izvori_semantike() -> tuple[int, int]:
 
 def napravi_semantiku() -> "SemantickaPretraga":
     """Obuci Word2Vec na pripremljenim tokenima i sacuvaj model i vektore pesama."""
-    from mrvectorbeat.search.semantika import pripremi_pretragu
+    from mrvectorbeat.word2vec.semantika import pripremi_pretragu
 
     try:
         return ucitaj_semantiku()
@@ -620,7 +620,7 @@ def napravi_semantiku() -> "SemantickaPretraga":
 
 def ucitaj_semantiku() -> "SemantickaPretraga":
     """Ucitaj gotov Word2Vec artefakt za pretragu po smislu."""
-    from mrvectorbeat.search.semantika import SemantickaPretraga
+    from mrvectorbeat.word2vec.semantika import SemantickaPretraga
 
     command = "Pokreni: python -m scripts.pripremi --samo-semantiku"
     if not SEMANTIKA_PATH.exists():
