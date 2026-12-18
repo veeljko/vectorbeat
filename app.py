@@ -113,7 +113,10 @@ def ucitaj_kdrvo():
 
 @st.cache_resource
 def ucitaj_semantiku():
-    return pipeline.ucitaj_semantiku()
+    model = pipeline.ucitaj_semantiku()
+    if model is None:
+        raise ValueError("Word2Vec model nije učitan. Ponovo pokreni Streamlit aplikaciju.")
+    return model
 
 
 @st.cache_resource
@@ -297,7 +300,7 @@ with st.sidebar:
     #   prikaz.statistika("Reci u indeksu", broj_reci())
 
 
-if strana not in ("Obrada teksta", "Evaluacija", "Izvodjaci", "Radio"):
+if strana not in ("Obrada teksta", "Evaluacija", "Izvodjaci", "Radio", "Po smislu"):
     porodice = ucitaj_porodice()
     try:
         df = ucitaj_katalog()
@@ -311,8 +314,7 @@ if strana not in ("Obrada teksta", "Evaluacija", "Izvodjaci", "Radio"):
         index_error = str(error)
     stablo = ucitaj_trie() if df is not None else None
     izvodjaci = ucitaj_izvodjace()
-    # SBERT i Ollama se ucitavaju odmah pri pokretanju - trebaju i "Po smislu"
-    # i "AI DJ Bot", pa cekanje ide na start, a ne na prvi upit.
+    # SBERT i Ollama se ucitavaju pre prvog upita za AI DJ Bot.
     ucitaj_sbert()
     zagrej_ollama()
 
@@ -586,11 +588,26 @@ elif strana == "Radio":
 
 elif strana == "Po smislu":
     st.title("Pretraga po smislu")
-    st.caption("Opisi raspolozenje obicnim jezikom - sistem razume smisao, "
-               "ne samo tacne reci iz stihova.")
+    upit = st.text_input("Opiši raspoloženje na engleskom",
+                         placeholder="sad song for a rainy day", key="smisao_upit").strip()
+    try:
+        model = ucitaj_semantiku()
+    except (FileNotFoundError, ValueError) as error:
+        st.info(str(error))
+    else:
+        if upit:
+            from mrvectorbeat.textprocessing.text_processor import TextProcessor
 
-    # Koristi: ucitaj_semantiku(), ucitaj_sbert(), ucitaj_katalog_po_id(),
-    #          prikaz.kartica_smisao()
+            tokeni_upita = TextProcessor(upit).text_tokenize()
+            if not any(rec in model.recnik for rec in tokeni_upita):
+                st.info("Nijedna reč iz upita nije u rečniku modela.")
+            else:
+                katalog_po_id = ucitaj_katalog_po_id()
+                rezultati = model.trazi(tokeni_upita, k=10)
+                if not rezultati:
+                    st.info("Nema pesama za ovaj upit.")
+                for mesto, (katalog_id, skor) in enumerate(rezultati, 1):
+                    prikaz.kartica_smisao(mesto, katalog_po_id.loc[katalog_id], skor, "Word2Vec")
 
 
 # --- AI DJ Bot ---------------------------------------------------------

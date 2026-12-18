@@ -20,10 +20,14 @@ import pickle
 from collections.abc import Iterator
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from typing import TYPE_CHECKING
 
 import pandas as pd
 from mrvectorbeat.search.name_search import NameSearch
 from mrvectorbeat.search.indexes.position_index import PositionIndex
+
+if TYPE_CHECKING:
+    from mrvectorbeat.search.semantika import SemantickaPretraga
 
 
 ROOT: Path = Path(__file__).resolve().parents[1]
@@ -40,6 +44,8 @@ ARTIST_NODES_PATH: Path = ARTIFACTS / "artist_nodes.pkl"
 RANGOVI_PATH: Path = ARTIFACTS / "rangovi.pkl"
 SLICNI_IZVODJACI_PATH: Path = ARTIFACTS / "slicni_izvodjaci.pkl"
 KDRVO_PATH: Path = ARTIFACTS / "kdrvo.pkl"
+SEMANTIKA_PATH: Path = ARTIFACTS / "word2vec.pkl"
+SEMANTIKA_VERZIJA = 3
 
 
 # Kolone koje zadrzavamo u katalogu. Sve ostalo iz CSV-a nam ne treba.
@@ -74,6 +80,10 @@ _VERSION: re.Pattern[str] = re.compile(
     r"\b(?:remix(?:ed)?|remaster(?:ed)?|live|feat\.?|ft\.?|featuring)\b",
     re.IGNORECASE,
 )
+_IZDANJE: re.Pattern[str] = re.compile(
+    r"""^(?:from\s+(?:['"“]|.*\b(?:soundtrack|film)\b)|original recording\b)""",
+    re.IGNORECASE,
+)
 _BRACKETS: re.Pattern[str] = re.compile(r"\([^()]*\)|\[[^\[\]]*\]")
 
 
@@ -98,7 +108,7 @@ def kljuc_porodice(naslov: str, izvodjac: str) -> str:
     # Izbacuje dodatak iza razdvojne crtice, npr. Song - 2004 Remaster.
     parts: list[str] = re.split(r"\s+[-\u2013\u2014]\s+", title)
     for index, part in enumerate(parts[1:], 1):
-        if _VERSION.search(part):
+        if _VERSION.search(part) or _IZDANJE.match(part):
             title = " - ".join(parts[:index])
             break
     title = re.split(r"\s+(?:feat\.?|ft\.?|featuring)\s+", title, flags=re.I)[0]
@@ -232,8 +242,7 @@ def ucitaj_kgram() -> None:
     pass
 
 
-def napravi_indeks() -> PositionIndex:
-    """Iz svih obradjenih stihova napravi jedan indeks za sve tipove upita."""
+def _ucitaj_uskladjen_katalog_i_tokene() -> tuple[pd.DataFrame, pd.DataFrame]:
     catalog: pd.DataFrame = ucitaj_katalog().sort_values("katalog_id")
     tokens: pd.DataFrame = ucitaj_tokene().sort_values("katalog_id")
     if (catalog["katalog_id"].duplicated().any()
@@ -241,6 +250,12 @@ def napravi_indeks() -> PositionIndex:
             or catalog["katalog_id"].tolist() != tokens["katalog_id"].tolist()
             or catalog["track_id"].tolist() != tokens["track_id"].tolist()):
         raise ValueError("Katalog i tokeni nisu uskladjeni. Pokreni: python -m scripts.pripremi")
+    return catalog, tokens
+
+
+def napravi_indeks() -> PositionIndex:
+    """Iz svih obradjenih stihova napravi jedan indeks za sve tipove upita."""
+    _, tokens = _ucitaj_uskladjen_katalog_i_tokene()
     index: PositionIndex = PositionIndex(
         tokens["tokens"].tolist(), [int(value) for value in tokens["katalog_id"]]
     )
@@ -572,14 +587,55 @@ def ucitaj_kdrvo() -> dict:
     return artifact
 
 
-def napravi_semantiku() -> None:
-    """Gradi semanticki model nad katalogom i snima ga u artifacts/."""
-    pass
+def _izvori_semantike() -> tuple[int, int]:
+    try:
+        return KATALOG_PATH.stat().st_mtime_ns, TOKENI_PATH.stat().st_mtime_ns
+    except FileNotFoundError as error:
+        raise FileNotFoundError(
+            "Nedostaju pripremljeni katalog ili tokeni. Pokreni: python -m scripts.pripremi"
+        ) from error
 
 
-def ucitaj_semantiku() -> None:
-    """Cita gotov semanticki model iz artifacts/."""
-    pass
+def napravi_semantiku() -> "SemantickaPretraga":
+    """Obuci Word2Vec na pripremljenim tokenima i sacuvaj model i vektore pesama."""
+    from mrvectorbeat.search.semantika import pripremi_pretragu
+
+    try:
+        return ucitaj_semantiku()
+    except (FileNotFoundError, ValueError):
+        pass
+
+    izvori = _izvori_semantike()
+    katalog, tokeni = _ucitaj_uskladjen_katalog_i_tokene()
+    porodice = {
+        int(katalog_id): kljuc_porodice(naslov, izvodjac)
+        for katalog_id, naslov, izvodjac in zip(katalog["katalog_id"], katalog["track_name"], katalog["track_artist"])
+    }
+    pretraga = pripremi_pretragu(tokeni["tokens"].tolist(), map(int, tokeni["katalog_id"]), porodice)
+    if izvori != _izvori_semantike():
+        raise ValueError("Katalog ili tokeni su promenjeni tokom Word2Vec obuke.")
+    _snimi_pickle({"version": SEMANTIKA_VERZIJA, "sources": izvori, "model": pretraga}, SEMANTIKA_PATH)
+    return pretraga
+
+
+def ucitaj_semantiku() -> "SemantickaPretraga":
+    """Ucitaj gotov Word2Vec artefakt za pretragu po smislu."""
+    from mrvectorbeat.search.semantika import SemantickaPretraga
+
+    command = "Pokreni: python -m scripts.pripremi --samo-semantiku"
+    if not SEMANTIKA_PATH.exists():
+        raise FileNotFoundError("Word2Vec model nije pripremljen. " + command)
+    try:
+        with SEMANTIKA_PATH.open("rb") as source:
+            artifact = pickle.load(source)
+    except (EOFError, pickle.UnpicklingError) as error:
+        raise ValueError("Word2Vec artefakt nije citljiv. " + command) from error
+    if (not isinstance(artifact, dict) or artifact.get("version") != SEMANTIKA_VERZIJA
+            or not isinstance(artifact.get("model"), SemantickaPretraga)):
+        raise ValueError("Format Word2Vec artefakta nije podrzan. " + command)
+    if artifact.get("sources") != _izvori_semantike():
+        raise ValueError("Word2Vec model je zastareo. " + command)
+    return artifact["model"]
 
 
 def napravi_rag_korpus() -> None:

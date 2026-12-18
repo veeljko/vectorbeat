@@ -46,6 +46,8 @@ def main():
                        help="Iz gotovog grafa i artist_nodes pripremi indeks slicnih izvodjaca.")
     modes.add_argument("--samo-kdrvo", action="store_true",
                        help="Pripremi Radio k-d stablo i merenja iz CSV kataloga.")
+    modes.add_argument("--samo-semantiku", action="store_true",
+                       help="Pripremi Word2Vec model iz vec obradjenih tokena kataloga.")
     args = parser.parse_args()
     if args.samo_evaluacija:
         pipeline.napravi_evaluaciju()
@@ -65,6 +67,9 @@ def main():
         return
     if args.samo_kdrvo:
         _pripremi_kdrvo()
+        return
+    if args.samo_semantiku:
+        pipeline.napravi_semantiku()
         return
 
     # Katalog
