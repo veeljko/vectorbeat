@@ -38,20 +38,16 @@ class SemantickaPretraga:
 
     def trazi(self, upit: str | Iterable[str], k: int = 5) -> list[tuple[int, float]]:
         """Vrati ID i kosinusnu slicnost najbolje verzije iz svake porodice."""
+        from mrvectorbeat.search.sbert.faiss import po_porodici
+
         if k <= 0:
             return []
-        rezultati = []
-        prikazane = set()
-        for i, slicnost in self.model.rangiraj(upit, tezine=self.tezine_reci, vektori=self.vektori_pesama):
-            katalog_id = self.katalog_ids[i]
-            porodica = self.porodice.get(katalog_id, katalog_id)
-            if porodica in prikazane:
-                continue
-            prikazane.add(porodica)
-            rezultati.append((katalog_id, slicnost))
-            if len(rezultati) == k:
-                break
-        return rezultati
+        rang = self.model.rangiraj(upit, tezine=self.tezine_reci, vektori=self.vektori_pesama)
+        return po_porodici(((self.katalog_ids[i], skor) for i, skor in rang), self.porodice, k)
+
+    def vektor_upita(self, upit: str) -> np.ndarray | None:
+        """Koristi iste tokene i tezine kao za Word2Vec vektore pesama."""
+        return self.model.vektor_upita(upit, tezine=self.tezine_reci)
 
 
 def pripremi_pretragu(tokeni: Sequence[Sequence[str]], katalog_ids: Iterable[int],

@@ -66,11 +66,6 @@ def ucitaj_tfidf():
     return pipeline.ucitaj_tfidf()
 
 
-@st.cache_resource
-def ucitaj_bm25():
-    return pipeline.ucitaj_bm25()
-
-
 @st.cache_data
 def ucitaj_evaluaciju():
     return pipeline.ucitaj_evaluaciju()
@@ -136,7 +131,28 @@ def ucitaj_hibrid_evaluaciju():
 
 @st.cache_resource
 def ucitaj_sbert():
-    pass
+    return pipeline.ucitaj_sbert()
+
+
+@st.cache_resource
+def ucitaj_faiss_word2vec():
+    return pipeline.ucitaj_faiss_word2vec()
+
+
+@st.cache_data(max_entries=50)
+def pretrazi_sbert(upit):
+    from mrvectorbeat.search.sbert.hibrid import DUBINA
+    return ucitaj_sbert().trazi_faiss(upit, k=DUBINA)
+
+
+@st.cache_data(max_entries=50)
+def hibridne_liste(upit):
+    from mrvectorbeat.search.sbert.hibrid import RangListe, rang_bm25
+
+    porodice = ucitaj_sbert().porodice
+    parametri = ucitaj_hibrid_evaluaciju()["bm25"]
+    reci = rang_bm25(ucitaj_indeks(), upit, porodice, **parametri)
+    return RangListe.iz_rezultata(reci, pretrazi_sbert(upit), porodice)
 
 
 @st.cache_resource
@@ -280,7 +296,7 @@ def ucitaj_audio_vektore():
 
 @st.cache_data
 def ucitaj_sbert_vektore():
-    pass
+    return ucitaj_sbert().vektori
 
 
 # --- Bocna traka -------------------------------------------------------
@@ -290,7 +306,7 @@ with st.sidebar:
 
     strana = st.radio("Izaberite stranu", ["Obrada teksta", "Pretraga", "Stihovi", "Jezicki model", "Evaluacija",
                                            "Izvodjaci", "Katalog", "Radio", "Po smislu", "AI DJ Bot",
-                                           "Hibridna pretraga", "Klasteri", "Autoplay"], key="strana")
+                                           "Klasteri", "Autoplay"], key="strana")
 
     st.divider()
     st.caption("Ucitani indeksi")
@@ -314,9 +330,6 @@ if strana not in ("Obrada teksta", "Evaluacija", "Izvodjaci", "Radio", "Po smisl
         index_error = str(error)
     stablo = ucitaj_trie() if df is not None else None
     izvodjaci = ucitaj_izvodjace()
-    # SBERT i Ollama se ucitavaju pre prvog upita za AI DJ Bot.
-    ucitaj_sbert()
-    zagrej_ollama()
 
 
 # --- Pretraga ----------------------------------------------------------
@@ -587,27 +600,59 @@ elif strana == "Radio":
 # --- Po smislu ---------------------------------------------------------
 
 elif strana == "Po smislu":
+    from importlib.util import find_spec
+
+    if find_spec("faiss") is None:
+        import sys
+        st.error(f"Python koji je pokrenuo Streamlit nema paket faiss-cpu ({sys.executable}).")
+        st.info("Instaliraj zavisnosti u tom okruženju, pa ponovo pokreni Streamlit.")
+        st.code(f'& "{sys.executable}" -m pip install -r requirements.txt\nstreamlit run app.py',
+                language="powershell")
+        st.stop()
+
+    from mrvectorbeat.search.sbert.hibrid import RRF_K
+    from mrvectorbeat.search.sbert.faiss import trazi_faiss
+    from mrvectorbeat.smisao_prikaz import prikazi_hibrid, prikazi_merenje, prikazi_slicnosti
+
     st.title("Pretraga po smislu")
-    upit = st.text_input("Opiši raspoloženje na engleskom",
-                         placeholder="sad song for a rainy day", key="smisao_upit").strip()
+    upit = st.text_input("Unesi stih ili opiši raspoloženje na engleskom",
+                         placeholder="sad song for a rainy day", key="smisao_upit")
+    word2vec, sbert, hibrid, merenje = st.tabs(
+        ["Word2Vec", "SBERT", "Hibridna pretraga", "Merenje"],
+        key="smisao_kartica", on_change="rerun",
+    )
     try:
-        model = ucitaj_semantiku()
+        if word2vec.open:
+            with word2vec:
+                st.caption("Word2Vec poredi reči iz upita sa rečima koje je naučio iz stihova.")
+                model = ucitaj_semantiku()
+                if upit.strip():
+                    vektor = model.vektor_upita(upit)
+                    if vektor is None:
+                        st.info("Nijedna reč iz upita nije u rečniku modela.")
+                    else:
+                        rezultati = trazi_faiss(ucitaj_faiss_word2vec(), vektor,
+                                                 model.katalog_ids, model.porodice)
+                        prikazi_slicnosti(ucitaj_katalog_po_id(), rezultati, "Word2Vec")
+        elif sbert.open:
+            with sbert:
+                st.caption("SBERT poredi smisao upita sa početkom stihova svake pesme.")
+                if upit.strip():
+                    prikazi_slicnosti(ucitaj_katalog_po_id(), pretrazi_sbert(upit), "SBERT")
+        elif hibrid.open:
+            with hibrid:
+                st.caption("RRF sabira 1 / (k + mesto) za svaku listu na kojoj se pesma nalazi. "
+                           "U obračun ulazi do 100 pesama iz svake liste.")
+                k = st.slider("RRF konstanta k", 1, 100, RRF_K, key="smisao_k",
+                              help="Malo k daje veću težinu vrhu svake liste. Veliko k više "
+                                   "nagrađuje pesme koje se nalaze u obe liste.")
+                if upit.strip():
+                    prikazi_hibrid(ucitaj_katalog_po_id(), hibridne_liste(upit), k)
+        elif merenje.open:
+            with merenje:
+                prikazi_merenje(ucitaj_hibrid_evaluaciju())
     except (FileNotFoundError, ValueError) as error:
         st.info(str(error))
-    else:
-        if upit:
-            from mrvectorbeat.textprocessing.text_processor import TextProcessor
-
-            tokeni_upita = TextProcessor(upit).text_tokenize()
-            if not any(rec in model.recnik for rec in tokeni_upita):
-                st.info("Nijedna reč iz upita nije u rečniku modela.")
-            else:
-                katalog_po_id = ucitaj_katalog_po_id()
-                rezultati = model.trazi(tokeni_upita, k=10)
-                if not rezultati:
-                    st.info("Nema pesama za ovaj upit.")
-                for mesto, (katalog_id, skor) in enumerate(rezultati, 1):
-                    prikaz.kartica_smisao(mesto, katalog_po_id.loc[katalog_id], skor, "Word2Vec")
 
 
 # --- AI DJ Bot ---------------------------------------------------------
@@ -639,17 +684,6 @@ elif strana == "Autoplay":
 
     # Koristi: ucitaj_autoplay(), ucitaj_labele_autoplay(),
     #          ucitaj_katalog_po_id(), prikaz.kartica()
-
-
-# --- Hibridna pretraga -------------------------------------------------
-
-elif strana == "Hibridna pretraga":
-    st.title("Hibridna pretraga — BM25 + SBERT (RRF)")
-    st.caption("Isti upit kroz tacne reci (BM25) i kroz smisao (SBERT), pa "
-               "spojeno preko Reciprocal Rank Fusion.")
-
-    # Koristi: ucitaj_bm25(), ucitaj_semantiku(), ind, porodice,
-    #          ucitaj_hibrid_evaluaciju(), prikaz.kartica()
 
 
 # --- Obrada teksta -----------------------------------------------------

@@ -6,18 +6,9 @@ from functools import cached_property
 import faiss
 import numpy as np
 
+from mrvectorbeat.search.sbert.faiss import napravi_faiss, po_porodici, trazi_faiss
+from .hibrid import DUBINA, RRF_K, RangListe, rang_bm25
 from .ivf import IVF, _najblizi_numpy
-
-
-def rrf(liste: Iterable[Iterable[Hashable]], k: int = 60) -> tuple[list, dict]:
-    """Saberi 1 / (k + mesto) za svaki ID i vrati poredak i zbir po ID-u."""
-    if k < 0:
-        raise ValueError("RRF konstanta k mora biti nenegativna.")
-    zbir = {}
-    for lista in liste:
-        for mesto, doc_id in enumerate(lista, start=1):
-            zbir[doc_id] = zbir.get(doc_id, 0.0) + 1 / (k + mesto)
-    return sorted(zbir, key=zbir.get, reverse=True), zbir
 
 
 class SBERT:
@@ -34,16 +25,42 @@ class SBERT:
             tekstovi = list(recenice)
             self.document_ids = list(range(len(tekstovi)))
 
-        if model is None:
-            import torch
-            from sentence_transformers import SentenceTransformer
-
-            if uredjaj is None:
-                uredjaj = "cuda" if torch.cuda.is_available() else "cpu"
-            model = SentenceTransformer("all-MiniLM-L6-v2", device=uredjaj)
-        self.model = model
-        self.vektori = self.encode(tekstovi)
+        self.uredjaj = uredjaj
+        if model is not None:
+            self.model = model
+        self.porodice = {}
+        if tekstovi:
+            self.vektori = self.encode(tekstovi)
         self.ivf: IVF | None = None
+
+    @cached_property
+    def model(self):
+        import torch
+        from sentence_transformers import SentenceTransformer
+
+        uredjaj = self.uredjaj or ("cuda" if torch.cuda.is_available() else "cpu")
+        try:
+            return SentenceTransformer("all-MiniLM-L6-v2", device=uredjaj, local_files_only=True)
+        except OSError:
+            return SentenceTransformer("all-MiniLM-L6-v2", device=uredjaj)
+
+    @classmethod
+    def iz_indeksa(cls, indeks, ids, porodice=None):
+        """Ucitaj sacuvan FlatIP bez ponovnog kodiranja ili dodavanja stihova."""
+        if indeks.ntotal != len(ids):
+            raise ValueError("Broj vektora u indeksu ne odgovara broju ID-eva.")
+        pretraga = cls()
+        pretraga.document_ids = ids
+        pretraga.porodice = porodice or {}
+        pretraga.indeks = indeks
+        return pretraga
+
+    @cached_property
+    def vektori(self) -> np.ndarray:
+        """Za ucitan indeks izdvoji matricu tek kada je zatraze NumPy ili IVF."""
+        if not self.document_ids:
+            return self.encode([])
+        return self.indeks.reconstruct_n(0, self.indeks.ntotal)
 
     def encode(self, recenice: str | Iterable[str]) -> np.ndarray:
         """Vrati matricu normalizovanih vektora, jedan red po tekstu."""
@@ -64,41 +81,47 @@ class SBERT:
         if k <= 0 or not self.document_ids:
             return []
         vektor = self.encode(upit)[0]
-        pozicije, ocene = _najblizi_numpy(self.vektori, vektor, k)
-        return [(self.document_ids[i], float(ocena)) for i, ocena in zip(pozicije, ocene)]
+        pozicije, ocene = _najblizi_numpy(self.vektori, vektor, len(self.document_ids))
+        rang = ((self.document_ids[i], float(ocena)) for i, ocena in zip(pozicije, ocene))
+        return po_porodici(rang, self.porodice, k)
 
     @cached_property
     def indeks(self) -> faiss.IndexFlatIP:
-        """Tacan FAISS indeks se pravi samo pri prvom rangiranju."""
-        indeks = faiss.IndexFlatIP(self.vektori.shape[1])
-        indeks.add(self.vektori)
-        return indeks
+        return napravi_faiss(self.vektori)
+
+    def trazi_faiss(self, upit, porodice=None, k=10, nprobe=None):
+        """Pretrazi FlatIP ili, uz prosledjen nprobe, odgovarajuce IVF grupe."""
+        if k <= 0 or not self.document_ids:
+            return []
+        if porodice is None:
+            porodice = self.porodice
+        vektor = self.encode(upit)[0]
+        if nprobe is None:
+            return trazi_faiss(self.indeks, vektor, self.document_ids, porodice, k)
+        ivf = self.ivf or self.napravi_ivf()
+        return trazi_faiss(ivf.indeks, vektor, self.document_ids, porodice, k,
+                           parametri=ivf.parametri(nprobe))
 
     def napravi_ivf(self, nlist: int | None = None) -> IVF:
         """Grupisi vec kodirane tekstove za pribliznu pretragu."""
         self.ivf = IVF(self.vektori, nlist)
         return self.ivf
 
-    def rang_sbert(self, upit: str, dubina: int = 100,
+    def rang_sbert(self, upit: str, dubina: int = DUBINA,
                    nprobe: int | None = None) -> list[Hashable]:
         """Vrati ID-eve za RRF. Bez nprobe koristi tacnu FAISS pretragu."""
-        if dubina <= 0 or not self.document_ids:
-            return []
-        vektor = self.encode(upit)[0]
-        if nprobe is None:
-            _, redovi = self.indeks.search(vektor[None], min(dubina, len(self.document_ids)))
-            pozicije = redovi[0]
-        else:
-            ivf = self.ivf or self.napravi_ivf()
-            pozicije = ivf.trazi(vektor, k=dubina, nprobe=nprobe)
-        return [self.document_ids[i] for i in pozicije]
+        return [i for i, _ in self.trazi_faiss(upit, k=dubina, nprobe=nprobe)]
 
-    def hibridna_pretraga(self, upit: str, bm25, k: int = 10, dubina: int = 100,
-                          nprobe: int | None = None) -> list[tuple[Hashable, float]]:
-        """Spoji rangove postojeceg BM25 indeksa i SBERT-a po istom katalog_id."""
+    def hibridna_pretraga(self, upit: str, bm25, k: int = 10, dubina: int = DUBINA,
+                          nprobe: int | None = None, *, porodice=None,
+                          rrf_k=RRF_K) -> list[tuple[Hashable, float]]:
+        """Spoji rangove po porodici, ili po ID-u za samostalne tekstove."""
         if k <= 0 or dubina <= 0:
             return []
-        rang_bm25 = [doc_id for doc_id, _ in bm25.rank_bm25(upit)[:dubina]]
-        rang_sbert = self.rang_sbert(upit, dubina, nprobe)
-        poredak, zbir = rrf([rang_bm25, rang_sbert])
-        return [(doc_id, zbir[doc_id]) for doc_id in poredak[:k]]
+        if porodice is None:
+            porodice = self.porodice
+        reci = rang_bm25(bm25, upit, porodice, dubina)
+        smisao = self.trazi_faiss(upit, porodice, dubina, nprobe)
+        liste = RangListe.iz_rezultata(reci, smisao, porodice)
+        poredak, zbir = liste.spoji(rrf_k)
+        return [(liste.predstavnik(p), zbir[p]) for p in poredak[:k]]

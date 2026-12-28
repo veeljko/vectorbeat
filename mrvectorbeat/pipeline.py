@@ -15,6 +15,7 @@
 #                 (poziva je app.py)
 # Tako aplikacija nikad ne gradi nista iznova pri svakom kliku.
 
+import hashlib
 import re
 import pickle
 from collections.abc import Iterator
@@ -27,6 +28,7 @@ from mrvectorbeat.search.name_search import NameSearch
 from mrvectorbeat.search.indexes.position_index import PositionIndex
 
 if TYPE_CHECKING:
+    from mrvectorbeat.search.sbert import SBERT
     from mrvectorbeat.word2vec.semantika import SemantickaPretraga
 
 
@@ -46,6 +48,10 @@ SLICNI_IZVODJACI_PATH: Path = ARTIFACTS / "slicni_izvodjaci.pkl"
 KDRVO_PATH: Path = ARTIFACTS / "kdrvo.pkl"
 SEMANTIKA_PATH: Path = ARTIFACTS / "word2vec.pkl"
 SEMANTIKA_VERZIJA = 3
+SBERT_PATH = ARTIFACTS / "sbert_faiss.pkl"
+W2V_FAISS_PATH = ARTIFACTS / "word2vec_faiss.pkl"
+HIBRID_PATH = ARTIFACTS / "hibrid_evaluacija.pkl"
+PRIPREMI_HIBRID = "Pokreni: python -m scripts.pripremi --samo-hibrid"
 
 
 # Kolone koje zadrzavamo u katalogu. Sve ostalo iz CSV-a nam ne treba.
@@ -596,6 +602,15 @@ def _izvori_semantike() -> tuple[int, int]:
         ) from error
 
 
+def _porodice_za_smisao(katalog: pd.DataFrame) -> dict[int, str]:
+    """Isti aktuelni kljucevi za oba modela, cak i za stariji katalog."""
+    return {
+        int(katalog_id): kljuc_porodice(naslov, izvodjac)
+        for katalog_id, naslov, izvodjac in zip(katalog["katalog_id"], katalog["track_name"],
+                                                katalog["track_artist"])
+    }
+
+
 def napravi_semantiku() -> "SemantickaPretraga":
     """Obuci Word2Vec na pripremljenim tokenima i sacuvaj model i vektore pesama."""
     from mrvectorbeat.word2vec.semantika import pripremi_pretragu
@@ -607,15 +622,21 @@ def napravi_semantiku() -> "SemantickaPretraga":
 
     izvori = _izvori_semantike()
     katalog, tokeni = _ucitaj_uskladjen_katalog_i_tokene()
-    porodice = {
-        int(katalog_id): kljuc_porodice(naslov, izvodjac)
-        for katalog_id, naslov, izvodjac in zip(katalog["katalog_id"], katalog["track_name"], katalog["track_artist"])
-    }
+    porodice = _porodice_za_smisao(katalog)
     pretraga = pripremi_pretragu(tokeni["tokens"].tolist(), map(int, tokeni["katalog_id"]), porodice)
     if izvori != _izvori_semantike():
         raise ValueError("Katalog ili tokeni su promenjeni tokom Word2Vec obuke.")
     _snimi_pickle({"version": SEMANTIKA_VERZIJA, "sources": izvori, "model": pretraga}, SEMANTIKA_PATH)
     return pretraga
+
+
+class _Word2VecUnpickler(pickle.Unpickler):
+    """Prepoznaj ranije sacuvanu putanju klase i posle premestanja modula."""
+
+    def find_class(self, module, name):
+        if module == "mrvectorbeat.search.semantika" and name == "SemantickaPretraga":
+            module = "mrvectorbeat.word2vec.semantika"
+        return super().find_class(module, name)
 
 
 def ucitaj_semantiku() -> "SemantickaPretraga":
@@ -627,7 +648,7 @@ def ucitaj_semantiku() -> "SemantickaPretraga":
         raise FileNotFoundError("Word2Vec model nije pripremljen. " + command)
     try:
         with SEMANTIKA_PATH.open("rb") as source:
-            artifact = pickle.load(source)
+            artifact = _Word2VecUnpickler(source).load()
     except (EOFError, pickle.UnpicklingError) as error:
         raise ValueError("Word2Vec artefakt nije citljiv. " + command) from error
     if (not isinstance(artifact, dict) or artifact.get("version") != SEMANTIKA_VERZIJA
@@ -636,6 +657,79 @@ def ucitaj_semantiku() -> "SemantickaPretraga":
     if artifact.get("sources") != _izvori_semantike():
         raise ValueError("Word2Vec model je zastareo. " + command)
     return artifact["model"]
+
+
+def _potpis_stihova(katalog: pd.DataFrame) -> str:
+    """Isti ID-evi i tekstovi ostaju vazeci i posle ponovnog upisa kataloga."""
+    redovi = pd.util.hash_pandas_object(katalog[["katalog_id", "lyrics"]], index=False)
+    return hashlib.sha256(redovi.to_numpy().tobytes()).hexdigest()
+
+
+def napravi_sbert() -> dict:
+    """Kodiraj originalne stihove jednom. IndexFlatIP cuva i same vektore."""
+    import numpy as np
+    from mrvectorbeat.search.sbert import SBERT
+    from mrvectorbeat.search.sbert.faiss import napravi_faiss
+
+    katalog = ucitaj_katalog()
+    potpis = _potpis_stihova(katalog)
+    if SBERT_PATH.exists():
+        with SBERT_PATH.open("rb") as source:
+            sacuvan = pickle.load(source)
+        if sacuvan["potpis"] == potpis:
+            return sacuvan
+
+    if katalog.empty or katalog["lyrics"].isna().any():
+        raise ValueError("SBERT zahteva neprazan katalog sa stihovima za svaku pesmu.")
+    model = SBERT()
+    redovi, tekstovi = pd.factorize(katalog["lyrics"])
+    delovi = []
+    for i in range(0, len(tekstovi), 512):
+        delovi.append(model.encode(tekstovi[i:i + 512]))
+        print(f"SBERT: {min(i + 512, len(tekstovi))}/{len(tekstovi)} tekstova", flush=True)
+    vektori = np.concatenate(delovi)[redovi]
+    artefakt = {"potpis": potpis, "ids": katalog["katalog_id"].tolist(),
+                "indeks": napravi_faiss(vektori)}
+    _snimi_pickle(artefakt, SBERT_PATH)
+    return artefakt
+
+
+def ucitaj_sbert() -> "SBERT":
+    """Samo citanje indeksa. Model za upite se ucitava tek kada zatreba."""
+    from mrvectorbeat.search.sbert import SBERT
+
+    if not SBERT_PATH.exists():
+        raise FileNotFoundError("SBERT indeks nije pripremljen. " + PRIPREMI_HIBRID)
+    with SBERT_PATH.open("rb") as source:
+        artefakt = pickle.load(source)
+    katalog = ucitaj_katalog()
+    if artefakt["potpis"] != _potpis_stihova(katalog):
+        raise ValueError("SBERT indeks ne odgovara katalogu. " + PRIPREMI_HIBRID)
+    return SBERT.iz_indeksa(artefakt["indeks"], artefakt["ids"], _porodice_za_smisao(katalog))
+
+
+def napravi_faiss_word2vec():
+    """Iskoristi vec obucene i normalizovane Word2Vec vektore."""
+    from mrvectorbeat.search.sbert.faiss import napravi_faiss
+
+    model = napravi_semantiku()
+    try:
+        return ucitaj_faiss_word2vec()
+    except (FileNotFoundError, ValueError):
+        indeks = napravi_faiss(model.vektori_pesama)
+        _snimi_pickle({"izvor": SEMANTIKA_PATH.stat().st_mtime_ns, "indeks": indeks},
+                      W2V_FAISS_PATH)
+        return indeks
+
+
+def ucitaj_faiss_word2vec():
+    if not W2V_FAISS_PATH.exists():
+        raise FileNotFoundError("Word2Vec FAISS indeks nije pripremljen. " + PRIPREMI_HIBRID)
+    with W2V_FAISS_PATH.open("rb") as source:
+        artefakt = pickle.load(source)
+    if artefakt["izvor"] != SEMANTIKA_PATH.stat().st_mtime_ns:
+        raise ValueError("Word2Vec FAISS indeks je zastareo. " + PRIPREMI_HIBRID)
+    return artefakt["indeks"]
 
 
 def napravi_rag_korpus() -> None:
@@ -648,15 +742,38 @@ def ucitaj_rag_korpus() -> None:
     pass
 
 
-def napravi_hibrid_evaluaciju() -> None:
-    """Racuna metrike hibridne pretrage nad qrels i snima tabelu u
-    artifacts/."""
-    pass
+def _izvori_hibrida():
+    putanje = (KATALOG_PATH, TOKENI_PATH, INDEKS_PATH, QRELS_PATH, EVALUACIJA_PATH,
+               SEMANTIKA_PATH, W2V_FAISS_PATH, SBERT_PATH)
+    return tuple(p.stat().st_mtime_ns for p in putanje)
 
 
-def ucitaj_hibrid_evaluaciju() -> None:
-    """Cita gotovu tabelu metrika hibridne pretrage iz artifacts/."""
-    pass
+def napravi_hibrid_evaluaciju() -> dict:
+    """Izmeri jednom nad pripremljenim indeksima za obe grupe upita."""
+    from mrvectorbeat.search.sbert.merenje import izmeri
+
+    try:
+        return ucitaj_hibrid_evaluaciju()
+    except (FileNotFoundError, ValueError):
+        pass
+    izvori = _izvori_hibrida()
+    tabele = izmeri(ucitaj_katalog(), ucitaj_qrels(), ucitaj_evaluaciju(),
+                    ucitaj_sbert(), ucitaj_semantiku(), ucitaj_faiss_word2vec())
+    if izvori != _izvori_hibrida():
+        raise ValueError("Ulazni podaci su promenjeni tokom merenja. " + PRIPREMI_HIBRID)
+    _snimi_pickle({"izvori": izvori, "tabele": tabele}, HIBRID_PATH)
+    return tabele
+
+
+def ucitaj_hibrid_evaluaciju() -> dict:
+    """Cita gotove metrike i vremena, bez ucitavanja modela ili merenja."""
+    if not HIBRID_PATH.exists():
+        raise FileNotFoundError("Merenje nije pripremljeno. " + PRIPREMI_HIBRID)
+    with HIBRID_PATH.open("rb") as source:
+        artefakt = pickle.load(source)
+    if artefakt["izvori"] != _izvori_hibrida():
+        raise ValueError("Merenje je zastarelo. " + PRIPREMI_HIBRID)
+    return artefakt["tabele"]
 
 
 def napravi_autoplay() -> None:

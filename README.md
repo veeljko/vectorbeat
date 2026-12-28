@@ -109,10 +109,46 @@ Kada su HTML stranice vec preuzete, graf se moze napraviti direktno iz kesa:
 python -c "from mrvectorbeat.pipeline import napravi_graf; napravi_graf(cache_only=True)"
 ```
 
+## Po smislu
+
+Ako su katalog, tokeni, pozicioni indeks i evaluacija iz prvog dela vec
+pripremljeni, sve cetiri kartice mogu se pripremiti jednom komandom.
+
+```bash
+python -m scripts.pripremi --samo-hibrid
+```
+
+Ovaj korak je deo i pune pripreme. Koristi postojeci Word2Vec model i
+BM25 parametre iz evaluacije. SBERT (`all-MiniLM-L6-v2`) dobija originalne
+stihove i cita do 256 tokena. Jednaki tekstovi se kodiraju jednom, a svaki
+red kataloga zadrzava svoj ID. Za prenos sa drugog racunara moze se
+pokrenuti `python -m scripts.pripremi --samo-sbert` nad istim katalogom i
+preneti `artifacts/sbert_faiss.pkl` pre pokretanja `--samo-hibrid`.
+
+Fajlovi `sbert_faiss.pkl` i `word2vec_faiss.pkl` sadrze tacne FAISS
+indekse sa normalizovanim vektorima. U `hibrid_evaluacija.pkl` cuvaju se
+metrike i poredjenje sa NumPy pretragom. Priprema ponovo koristi vazece
+artefakte. Aplikacija kodira samo upit.
+
+Na strani **Po smislu** isti upit vazi za Word2Vec, SBERT i hibridnu
+pretragu. RRF sabira doprinose do 100 porodica po listi prema formuli
+`1 / (k + mesto)`. Ako obe liste sadrze istu pesmu, prikazuje se verzija
+iz BM25 liste uz oba mesta. Klizac utice samo na prikazani RRF poredak.
+Kartica **Merenje** prikazuje rezultate za fiksno `k = 60`, posebno za
+`poznata_stavka` i `tema`.
+
 ## Pokretanje
 
-Sve komande se pokrecu iz korena projekta, u terminalu u kom je
-aktiviran `.venv` (`.venv\Scripts\activate`).
+Kada su modeli pripremljeni, iz korena projekta pokreni
+
+```powershell
+streamlit run app.py
+```
+
+Komanda `streamlit` koristi Python u kom je instaliran Streamlit. U tom
+okruzenju treba da budu i zavisnosti iz `requirements.txt`. Na Windowsu
+je dostupan i `.\pokreni.cmd` za pokretanje preko `.venv` u projektu ili
+`..\.venv` u roditeljskom direktorijumu.
 
 Prvo se grade modeli (jednom, i posle svake izmene koda koji ih gradi) -
 sve se cuva u `artifacts/`:
@@ -120,13 +156,8 @@ sve se cuva u `artifacts/`:
 python -m scripts.pripremi
 ```
 
-Zatim aplikacija:
-```bash
-streamlit run app.py
-```
-
-Aplikacija se NE pokrece dugmetom Run u PyCharm-u (`python app.py`) -
-samo komandom `streamlit run app.py`.
+U PyCharm-u koristi terminal za komandu `streamlit run app.py`. Direktno
+pokretanje `python app.py` ne pokrece Streamlit server.
 
 Ideja: modeli se grade JEDNOM (`napravi_X()` u `pripremi.py`), a
 aplikacija ih samo ucitava (`ucitaj_X()` u `app.py`). Nista se ne gradi

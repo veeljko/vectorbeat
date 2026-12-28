@@ -31,6 +31,16 @@ def _pripremi_kdrvo():
     print(f"Radio: {len(radio['songs']):,} pesama u k-d stablu, merenja sacuvana", flush=True)
 
 
+def _pripremi_hibrid():
+    w2v = pipeline.napravi_faiss_word2vec()
+    print(f"Word2Vec FAISS: {w2v.ntotal} pesama", flush=True)
+    sbert = pipeline.napravi_sbert()
+    print(f"SBERT FAISS: {len(sbert['ids'])} pesama", flush=True)
+    tabele = pipeline.napravi_hibrid_evaluaciju()
+    print(tabele["metrike"].to_string(index=False), flush=True)
+    print(tabele["provera"].to_string(index=False), flush=True)
+
+
 def main():
     import argparse
 
@@ -48,6 +58,10 @@ def main():
                        help="Pripremi Radio k-d stablo i merenja iz CSV kataloga.")
     modes.add_argument("--samo-semantiku", action="store_true",
                        help="Pripremi Word2Vec model iz vec obradjenih tokena kataloga.")
+    modes.add_argument("--samo-sbert", action="store_true",
+                       help="Kodiraj stihove iz gotovog kataloga i sacuvaj SBERT FAISS indeks.")
+    modes.add_argument("--samo-hibrid", action="store_true",
+                       help="Pripremi FAISS indekse i merenje za Po smislu iz postojece evaluacije.")
     args = parser.parse_args()
     if args.samo_evaluacija:
         pipeline.napravi_evaluaciju()
@@ -69,7 +83,13 @@ def main():
         _pripremi_kdrvo()
         return
     if args.samo_semantiku:
-        pipeline.napravi_semantiku()
+        pipeline.napravi_faiss_word2vec()
+        return
+    if args.samo_sbert:
+        pipeline.napravi_sbert()
+        return
+    if args.samo_hibrid:
+        _pripremi_hibrid()
         return
 
     # Katalog
@@ -113,14 +133,11 @@ def main():
     # k-d stablo
     _pripremi_kdrvo()
 
-    # Semanticki model
-    pipeline.napravi_semantiku()
+    # Po smislu: Word2Vec, SBERT, FAISS i hibridna pretraga
+    _pripremi_hibrid()
 
     # RAG korpus
     pipeline.napravi_rag_korpus()
-
-    # Hibridna pretraga
-    pipeline.napravi_hibrid_evaluaciju()
 
     # Autoplay
     pipeline.napravi_autoplay()

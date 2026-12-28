@@ -239,11 +239,11 @@ class Word2Vec:
                 pozicije.append(i)
         return pozicije, vektori[:len(pozicije)]
 
-    def rangiraj(self, upit: str | Iterable[str], *, tezine: np.ndarray | None = None,
-                 vektori: np.ndarray | None = None) -> Iterator[tuple[int, float]]:
-        """Daj (pozicija, kosinus) od najvece slicnosti, uz opcione gotove vektore."""
+    def vektor_upita(self, upit: str | Iterable[str], *,
+                     tezine: np.ndarray | None = None) -> np.ndarray | None:
+        """Isti jedinicni vektor za NumPy i FAISS pretragu."""
         if not self.recnik:
-            return
+            return None
         if isinstance(upit, str):
             from mrvectorbeat.textprocessing.text_processor import TextProcessor
 
@@ -251,9 +251,15 @@ class Word2Vec:
 
         vektor = self.vektor_teksta(upit, tezine=tezine)
         if vektor is None:
-            return
+            return None
         norma = np.linalg.norm(vektor)
-        if norma == 0:
+        return vektor / norma if norma else None
+
+    def rangiraj(self, upit: str | Iterable[str], *, tezine: np.ndarray | None = None,
+                 vektori: np.ndarray | None = None) -> Iterator[tuple[int, float]]:
+        """Daj (pozicija, kosinus) od najvece slicnosti, uz opcione gotove vektore."""
+        vektor = self.vektor_upita(upit, tezine=tezine)
+        if vektor is None:
             return
 
         if vektori is not None:
@@ -264,7 +270,7 @@ class Word2Vec:
             if self._indeks_tekstova is None:
                 self._indeks_tekstova = self.vektori_dokumenata()
             pozicije, vektori = self._indeks_tekstova
-        slicnosti = np.clip(vektori @ (vektor / norma), -1.0, 1.0)
+        slicnosti = np.clip(vektori @ vektor, -1.0, 1.0)
         for i in np.argsort(-slicnosti, kind="stable"):
             yield int(pozicije[i]), float(slicnosti[i])
 

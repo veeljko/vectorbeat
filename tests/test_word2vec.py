@@ -1,3 +1,5 @@
+import io
+import pickle
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -14,6 +16,13 @@ from mrvectorbeat.word2vec.word2vec import Word2Vec, _uzorak_parova
 
 
 class Word2VecTests(unittest.TestCase):
+    def test_ucitavanje_stare_putanje_klase_iz_sacuvanog_modela(self):
+        stara_klasa = b"cmrvectorbeat.search.semantika\nSemantickaPretraga\n."
+        ucitana = pipeline._Word2VecUnpickler(io.BytesIO(stara_klasa)).load()
+        self.assertIs(ucitana, semantika.SemantickaPretraga)
+        obican = pickle.dumps({"verzija": 3})
+        self.assertEqual(pipeline._Word2VecUnpickler(io.BytesIO(obican)).load(), {"verzija": 3})
+
     def test_vocabulary_threshold_does_not_move_tokens_or_join_songs(self):
         tokeni = [["night", "rare", "moon"], ["moon", "night"]]
         tokeni += [["night"], ["moon"], ["rare"]] * 8

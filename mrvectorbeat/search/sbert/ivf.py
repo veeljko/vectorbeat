@@ -51,7 +51,7 @@ class IVF:
         self.indeks.train(self.baza)
         self.indeks.add(self.baza)
 
-    def _parametri(self, nprobe: int) -> faiss.SearchParametersIVF:
+    def parametri(self, nprobe: int) -> faiss.SearchParametersIVF:
         if (not isinstance(nprobe, int) or isinstance(nprobe, bool)
                 or not 1 <= nprobe <= self.nlist):
             raise ValueError(f"nprobe mora biti ceo broj od 1 do {self.nlist}.")
@@ -65,7 +65,7 @@ class IVF:
 
     def trazi(self, upit_vektor: np.ndarray, k: int = 10, nprobe: int = 1) -> np.ndarray:
         """Vrati pozicije u bazi pretragom nprobe najblizih grupa."""
-        parametri = self._parametri(nprobe)
+        parametri = self.parametri(nprobe)
         if k <= 0:
             return np.empty(0, dtype=np.int64)
         upit = _normalizuj(np.atleast_2d(upit_vektor))
@@ -85,7 +85,7 @@ class IVF:
         tacni = [set(trazi_numpy(self.baza, upit, k)) for upit in upiti]
         rezultati = []
         for nprobe in nprobe_vrednosti:
-            parametri = self._parametri(nprobe)
+            parametri = self.parametri(nprobe)
             pocetak = perf_counter()
             nadjeni = [self._trazi(upit, k, parametri) for upit in upiti]
             ms = (perf_counter() - pocetak) * 1000 / len(upiti)
