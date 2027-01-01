@@ -31,6 +31,13 @@ def _pripremi_kdrvo():
     print(f"Radio: {len(radio['songs']):,} pesama u k-d stablu, merenja sacuvana", flush=True)
 
 
+def _pripremi_autoplay():
+    autoplay = pipeline.napravi_autoplay()
+    print(f"Markovljev lanac na celoj istoriji ({autoplay['broj_prelaza']:,} prelaza)")
+    for naziv, vrednost in autoplay["metrike"].items():
+        print(f"{naziv} = {vrednost:.3f}")
+
+
 def _pripremi_hibrid():
     w2v = pipeline.napravi_faiss_word2vec()
     print(f"Word2Vec FAISS: {w2v.ntotal} pesama", flush=True)
@@ -62,6 +69,8 @@ def main():
                        help="Kodiraj stihove iz gotovog kataloga i sacuvaj SBERT FAISS indeks.")
     modes.add_argument("--samo-hibrid", action="store_true",
                        help="Pripremi FAISS indekse i merenje za Po smislu iz postojece evaluacije.")
+    modes.add_argument("--samo-autoplay", action="store_true",
+                       help="Pripremi Markovljev lanac i izmeri ga na celoj istoriji slusanja.")
     args = parser.parse_args()
     if args.samo_evaluacija:
         pipeline.napravi_evaluaciju()
@@ -90,6 +99,9 @@ def main():
         return
     if args.samo_hibrid:
         _pripremi_hibrid()
+        return
+    if args.samo_autoplay:
+        _pripremi_autoplay()
         return
 
     # Katalog
@@ -140,7 +152,7 @@ def main():
     pipeline.napravi_rag_korpus()
 
     # Autoplay
-    pipeline.napravi_autoplay()
+    _pripremi_autoplay()
 
     print("Priprema: gotovo")
 

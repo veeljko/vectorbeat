@@ -39,6 +39,8 @@ KATALOG_PATH: Path = ARTIFACTS / "katalog.parquet"
 TOKENI_PATH: Path = ARTIFACTS / "tokeni.parquet"
 INDEKS_PATH: Path = ARTIFACTS / "pozicioni_indeks.pkl"
 QRELS_PATH: Path = ROOT / "data" / "qrels.csv"
+ISTORIJA_PATH = ROOT / "data" / "music4all_istorija.csv"
+AUTOPLAY_PATH = ARTIFACTS / "autoplay.pkl"
 EVALUACIJA_PATH: Path = ARTIFACTS / "evaluacija.pkl"
 SEED_PATH: Path = ARTIFACTS / "seed.parquet"
 GRAF_PATH: Path = ARTIFACTS / "graf.pkl"
@@ -776,12 +778,28 @@ def ucitaj_hibrid_evaluaciju() -> dict:
     return artefakt["tabele"]
 
 
-def napravi_autoplay() -> None:
-    """Gradi Autoplay nad data/music4all_istorija.csv i snima ga u
-    artifacts/."""
-    pass
+def napravi_autoplay() -> dict:
+    """Prebroj i izmeri prelaze na celoj istoriji slusanja."""
+    from mrvectorbeat.markovljev_lanac import MarkovljevLanac
+
+    istorija = pd.read_csv(ISTORIJA_PATH, usecols=["korisnik", "track_id", "vreme"],
+                           dtype={"korisnik": str, "track_id": str})
+    if istorija.isna().any().any():
+        raise ValueError("Istorija mora imati korisnika, pesmu i vreme za svako slusanje.")
+    istorija["vreme"] = pd.to_datetime(istorija["vreme"])
+    # Za slusanja u istom minutu zadrzavamo redosled iz CSV-a.
+    istorija = istorija.sort_values("vreme", kind="stable")
+    sekvence = istorija.groupby("korisnik", sort=False)["track_id"].agg(list).tolist()
+    model = MarkovljevLanac(sekvence)
+    artefakt = {"model": model, "metrike": model.izmeri(sekvence),
+                "broj_prelaza": len(istorija) - len(sekvence)}
+    _snimi_pickle(artefakt, AUTOPLAY_PATH)
+    return artefakt
 
 
-def ucitaj_autoplay() -> None:
-    """Cita gotov Autoplay iz artifacts/."""
-    pass
+def ucitaj_autoplay() -> dict:
+    """Ucitaj Markovljev lanac i rezultate merenja."""
+    if not AUTOPLAY_PATH.exists():
+        raise FileNotFoundError("Pokreni: python -m scripts.pripremi --samo-autoplay")
+    with AUTOPLAY_PATH.open("rb") as source:
+        return pickle.load(source)

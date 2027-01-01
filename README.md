@@ -137,6 +137,25 @@ iz BM25 liste uz oba mesta. Klizac utice samo na prikazani RRF poredak.
 Kartica **Merenje** prikazuje rezultate za fiksno `k = 60`, posebno za
 `poznata_stavka` i `tema`.
 
+## Autoplay
+
+Komanda `python -m scripts.pripremi --samo-autoplay` priprema Markovljev
+lanac iz `data/music4all_istorija.csv` i cuva ga u `artifacts/autoplay.pkl`.
+Svaki par uzastopnih pesama istog korisnika je jedan primer. Kod jednakih
+vremena slusanja koristi se redosled iz CSV-a.
+
+Hit-rate@1, hit-rate@3 i MRR mere se na istim prelazima koje je model
+prebrojao. Za merenje na odvojenim sekvencama koristi `model.izmeri(sekvence)`.
+
+```python
+from mrvectorbeat.pipeline import ucitaj_autoplay
+
+autoplay = ucitaj_autoplay()
+model = autoplay["model"]
+print(model.predlozi("6bTn1ovliI0OkjUNkiMBJq", k=3))
+print(autoplay["metrike"])
+```
+
 ## Pokretanje
 
 Kada su modeli pripremljeni, iz korena projekta pokreni
