@@ -10,18 +10,31 @@ class MarkovljevLanac:
 
     def __init__(self, sekvence: Iterable[Iterable[Hashable]]):
         prelazi = defaultdict(Counter)
+        popularnost = Counter()
         for sekvenca in sekvence:
             for prethodna, sledeca in pairwise(sekvenca):
                 prelazi[prethodna][sledeca] += 1
+                popularnost[sledeca] += 1
         self.prelazi = dict(prelazi)
+        self.najcesce = [pesma for pesma, _ in popularnost.most_common()]
 
     def predlozi(self, poslednja: Hashable, k: int | None = None) -> list[Hashable]:
-        """Rangiraj nastavke po broju prelaza, a izjednacene po prvom pojavljivanju."""
+        """Vrati vidjene nastavke. Za zadato k dopuni listu popularnim ciljevima obuke."""
         if k is not None and (isinstance(k, bool) or not isinstance(k, int) or k <= 0):
             raise ValueError("k mora biti pozitivan ceo broj.")
-        if poslednja not in self.prelazi:
-            return []
-        return [stavka for stavka, _ in self.prelazi[poslednja].most_common(k)]
+        brojac = self.prelazi.get(poslednja, Counter())
+        rang = brojac.most_common(None if k is None else k + 1)
+        predlozi = [pesma for pesma, _ in rang if pesma != poslednja]
+        if k is None:
+            return predlozi
+        for pesma in self.najcesce:
+            if len(predlozi) >= k:
+                break
+            if pesma != poslednja and pesma not in predlozi:
+                predlozi.append(pesma)
+        if len(predlozi) < k:
+            raise ValueError("Nema dovoljno različitih pesama za traženi broj predloga.")
+        return predlozi[:k]
 
     def izmeri(self, sekvence: Iterable[Iterable[Hashable]]) -> dict[str, float]:
         """Svaki susedni par je jedan primer. MRR koristi celu rang-listu."""

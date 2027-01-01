@@ -779,27 +779,23 @@ def ucitaj_hibrid_evaluaciju() -> dict:
 
 
 def napravi_autoplay() -> dict:
-    """Prebroj i izmeri prelaze na celoj istoriji slusanja."""
-    from mrvectorbeat.markovljev_lanac import MarkovljevLanac
+    """Obuči oba modela jednom i sačuvaj rezultate na izdvojenom testu."""
+    from mrvectorbeat.suggestion.autoplay import pripremi
 
     istorija = pd.read_csv(ISTORIJA_PATH, usecols=["korisnik", "track_id", "vreme"],
                            dtype={"korisnik": str, "track_id": str})
-    if istorija.isna().any().any():
-        raise ValueError("Istorija mora imati korisnika, pesmu i vreme za svako slusanje.")
-    istorija["vreme"] = pd.to_datetime(istorija["vreme"])
-    # Za slusanja u istom minutu zadrzavamo redosled iz CSV-a.
-    istorija = istorija.sort_values("vreme", kind="stable")
-    sekvence = istorija.groupby("korisnik", sort=False)["track_id"].agg(list).tolist()
-    model = MarkovljevLanac(sekvence)
-    artefakt = {"model": model, "metrike": model.izmeri(sekvence),
-                "broj_prelaza": len(istorija) - len(sekvence)}
+    artefakt = pripremi(istorija)
     _snimi_pickle(artefakt, AUTOPLAY_PATH)
     return artefakt
 
 
 def ucitaj_autoplay() -> dict:
-    """Ucitaj Markovljev lanac i rezultate merenja."""
+    """Učitaj oba gotova modela bez pristupa podacima za obuku."""
+    komanda = "Pokreni: python -m scripts.pripremi --samo-autoplay"
     if not AUTOPLAY_PATH.exists():
-        raise FileNotFoundError("Pokreni: python -m scripts.pripremi --samo-autoplay")
+        raise FileNotFoundError(komanda)
     with AUTOPLAY_PATH.open("rb") as source:
-        return pickle.load(source)
+        artefakt = pickle.load(source)
+    if artefakt.get("verzija") != 2:
+        raise ValueError("Autoplay koristi stari format. " + komanda)
+    return artefakt

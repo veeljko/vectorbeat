@@ -139,22 +139,49 @@ Kartica **Merenje** prikazuje rezultate za fiksno `k = 60`, posebno za
 
 ## Autoplay
 
-Komanda `python -m scripts.pripremi --samo-autoplay` priprema Markovljev
-lanac iz `data/music4all_istorija.csv` i cuva ga u `artifacts/autoplay.pkl`.
-Svaki par uzastopnih pesama istog korisnika je jedan primer. Kod jednakih
-vremena slusanja koristi se redosled iz CSV-a.
+Komanda `python -m scripts.pripremi --samo-autoplay` obučava oba modela
+na podacima iz `data/music4all_istorija.csv`. Modele, redosled pesama i
+rezultate čuva u `artifacts/autoplay.pkl`. Aplikacija učitava taj fajl i
+koristi pripremljeni katalog za prikaz naziva pesama.
 
-Hit-rate@1, hit-rate@3 i MRR mere se na istim prelazima koje je model
-prebrojao. Za merenje na odvojenim sekvencama koristi `model.izmeri(sekvence)`.
+Slušanja svakog korisnika poređana su po vremenu. Kod istog vremena važi
+redosled iz CSV-a. Pauza duža od 60 minuta počinje novu sesiju. U sesiji
+se uzastopna ponavljanja iste pesme računaju jednom. Za svaku pesmu posle
+prve uzimamo do 10 prethodnih pesama iz te sesije. Poslednji takav primer
+svakog korisnika ide u test. Sesije od jedne pesme ne daju primere.
 
-```python
-from mrvectorbeat.pipeline import ucitaj_autoplay
+Markov broji po jedan prelaz za svaki primer obuke. Kratke liste dopunjava
+pesmama koje su najčešće bile cilj u obuci. Transformer ima jednu glavu
+pažnje i vektore dimenzije 64. Oba modela preskaču trenutnu pesmu.
+Na kartici **Predviđanje** oba dobijaju samo izabranu pesmu iz istorije
+slušanja. Klizač bira od 5 do 20 predloga po modelu.
 
-autoplay = ucitaj_autoplay()
-model = autoplay["model"]
-print(model.predlozi("6bTn1ovliI0OkjUNkiMBJq", k=3))
-print(autoplay["metrike"])
-```
+### Merenje
+
+U obuci na CPU-u korišćen je ceo skup od 467.944 primera za obuku i pet
+epoha za Transformer. Test ima 13.515 primera. Za oba modela hit@k meri
+udeo pogodaka među prvih k od 10 predloga. MRR računa prosek recipročnog
+mesta tačne pesme, uz nulu ako je nema među prvih 10.
+
+| Model | hit@1 | hit@5 | hit@10 | MRR |
+|---|---:|---:|---:|---:|
+| Markovljev lanac | 0,2190 | 0,3762 | 0,4285 | 0,2859 |
+| Transformer | 0,2243 | 0,3819 | 0,4465 | 0,2925 |
+
+Transformer je među prvih 10 imao 6.034 pogotka, a Markov 5.791.
+U 5.912 primera sa samo jednom prethodnom pesmom hit@10 je bio sličan
+(40,75% i 40,48%). U 7.603 primera sa dužim kontekstom razlika je veća
+(47,68% i 44,69%). Samo Transformer može da razlikuje dve istorije koje
+se završavaju istom pesmom.
+
+### Maska pažnje
+
+Za poziciju i, kauzalna maska postavlja ocene svih pozicija j > i na
+minus beskonačno pre softmax-a. Tako kasnije pesme dobijaju težinu nula.
+To sprečava da model vidi odgovor kada predviđa sledeću pesmu na više
+pozicija istovremeno. Ovde gubitak računamo samo na poslednjoj poziciji,
+iza koje nema pesama. Posebna maska isključuje prazna mesta (PAD) sa
+leve strane kratkih konteksta.
 
 ## Pokretanje
 

@@ -167,7 +167,17 @@ def ucitaj_labele_pesama():
 
 @st.cache_data
 def ucitaj_labele_autoplay():
-    pass
+    pesme = ucitaj_autoplay()["pesme"]
+    kolone = ["track_id", "track_name", "track_artist", "godina", "playlist_genre", "tempo"]
+    katalog = ucitaj_katalog()[kolone].drop_duplicates("track_id").set_index("track_id")
+    if not set(pesme).issubset(katalog.index):
+        raise ValueError("Katalog ne sadrži sve pesme iz istorije slušanja.")
+    izbor = katalog.loc[pesme].reset_index()
+    izbor.index += 1  # Brojevi pesama u oba modela počinju od 1.
+    izbor["labela"] = izbor["track_name"] + " — " + izbor["track_artist"]
+    isti = izbor["labela"].duplicated(keep=False)
+    izbor.loc[isti, "labela"] += " [" + izbor.loc[isti, "track_id"] + "]"
+    return izbor
 
 
 @st.cache_data
@@ -316,7 +326,7 @@ with st.sidebar:
     #   prikaz.statistika("Reci u indeksu", broj_reci())
 
 
-if strana not in ("Obrada teksta", "Evaluacija", "Izvodjaci", "Radio", "Po smislu"):
+if strana not in ("Obrada teksta", "Evaluacija", "Izvodjaci", "Radio", "Po smislu", "Autoplay"):
     porodice = ucitaj_porodice()
     try:
         df = ucitaj_katalog()
@@ -678,12 +688,21 @@ elif strana == "Klasteri":
 # --- Autoplay ----------------------------------------------------------
 
 elif strana == "Autoplay":
-    st.title("Autoplay — predvidjanje sledece pesme")
-    st.caption("Markovljev lanac naspram Transformera, oba obucena na "
-               "stvarnoj istoriji slusanja (data/music4all_istorija.csv).")
+    from mrvectorbeat.autoplay_prikaz import prikazi_merenje, prikazi_predvidjanje
 
-    # Koristi: ucitaj_autoplay(), ucitaj_labele_autoplay(),
-    #          ucitaj_katalog_po_id(), prikaz.kartica()
+    st.title("Autoplay — predviđanje sledeće pesme")
+    predvidjanje, merenje = st.tabs(["Predviđanje", "Merenje"],
+                                    key="autoplay_kartica", on_change="rerun")
+    try:
+        autoplay = ucitaj_autoplay()
+        if predvidjanje.open:
+            with predvidjanje:
+                prikazi_predvidjanje(autoplay, ucitaj_labele_autoplay())
+        elif merenje.open:
+            with merenje:
+                prikazi_merenje(autoplay)
+    except (FileNotFoundError, ValueError) as error:
+        st.info(str(error))
 
 
 # --- Obrada teksta -----------------------------------------------------

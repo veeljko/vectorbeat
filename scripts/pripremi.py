@@ -33,9 +33,8 @@ def _pripremi_kdrvo():
 
 def _pripremi_autoplay():
     autoplay = pipeline.napravi_autoplay()
-    print(f"Markovljev lanac na celoj istoriji ({autoplay['broj_prelaza']:,} prelaza)")
-    for naziv, vrednost in autoplay["metrike"].items():
-        print(f"{naziv} = {vrednost:.3f}")
+    for model, metrike in autoplay["metrike"].items():
+        print(model, "  ".join(f"{naziv} = {v:.4f}" for naziv, v in metrike.items()))
 
 
 def _pripremi_hibrid():
@@ -70,7 +69,7 @@ def main():
     modes.add_argument("--samo-hibrid", action="store_true",
                        help="Pripremi FAISS indekse i merenje za Po smislu iz postojece evaluacije.")
     modes.add_argument("--samo-autoplay", action="store_true",
-                       help="Pripremi Markovljev lanac i izmeri ga na celoj istoriji slusanja.")
+                       help="Obuci Markovljev lanac i Transformer i uporedi ih na istom testu.")
     args = parser.parse_args()
     if args.samo_evaluacija:
         pipeline.napravi_evaluaciju()

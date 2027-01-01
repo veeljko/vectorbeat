@@ -1,11 +1,7 @@
 import unittest
 from itertools import product
-from pathlib import Path
-from tempfile import TemporaryDirectory
-from unittest.mock import patch
 
-from mrvectorbeat import pipeline
-from mrvectorbeat.markovljev_lanac import MarkovljevLanac
+from mrvectorbeat.suggestion.markovljev_lanac import MarkovljevLanac
 from mrvectorbeat.search.ranking import hit_rate, mrr
 
 
@@ -34,24 +30,11 @@ class MarkovljevLanacTests(unittest.TestCase):
         self.assertEqual(model.predlozi("d"), [])
         self.assertEqual(model.izmeri([["a", "c"], ["x", "a"]])["MRR"], 0.5)
 
-    def test_priprema_po_vremenu_i_korisniku_i_ucitavanje(self):
-        with TemporaryDirectory() as tmp:
-            csv = Path(tmp) / "istorija.csv"
-            csv.write_text(
-                "korisnik,track_id,vreme\n"
-                "1,b,2019-03-01 10:01\n"
-                "2,x,2019-03-01 10:00\n"
-                "1,a,2019-03-01 10:00\n"
-                "1,c,2019-03-01 10:01\n"
-                "2,y,2019-03-01 10:02\n", encoding="utf-8"
-            )
-            with patch.object(pipeline, "ISTORIJA_PATH", csv), \
-                    patch.object(pipeline, "AUTOPLAY_PATH", Path(tmp) / "autoplay.pkl"):
-                pipeline.napravi_autoplay()
-                sacuvano = pipeline.ucitaj_autoplay()
-        self.assertEqual(sacuvano["broj_prelaza"], 3)
-        self.assertEqual(sacuvano["model"].prelazi, {"a": {"b": 1}, "b": {"c": 1}, "x": {"y": 1}})
-        self.assertEqual(sacuvano["metrike"]["MRR"], 1.0)
+    def test_dopuna_najcescim_ciljevima_bez_ponavljanja(self):
+        model = MarkovljevLanac([["a", "b"], ["c", "a"], ["d", "a"],
+                                 ["x", "e"], ["x", "e"], ["x", "f"]])
+        self.assertEqual(model.predlozi("a", 3), ["b", "e", "f"])
+        self.assertEqual(model.predlozi("nepoznata", 3), ["a", "e", "b"])
 
 
 class MerenjeTests(unittest.TestCase):
